@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Portail des Alertes de Sécurité Aruba / HPE Networking</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; background: #eef2f4; color: #1f2d3d; }
+  header { background: linear-gradient(135deg, #0b6e4f, #094d38); color: #fff; padding: 24px 30px; }
+  header h1 { margin: 0; font-size: 24px; }
+  header p { margin: 6px 0 0; opacity: .85; font-size: 14px; }
+  .stats { display: flex; gap: 14px; flex-wrap: wrap; margin: 22px auto 0; max-width: 900px; }
+  .stat { background: rgba(255,255,255,.12); border-radius: 10px; padding: 12px 18px; min-width: 110px; }
+  .stat b { display: block; font-size: 26px; }
+  .stat span { font-size: 12px; opacity: .85; }
+  .conteneur { max-width: 900px; margin: 25px auto; padding: 0 15px; }
+  .barre { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 15px; }
+  .barre input[type=text] { flex: 1; min-width: 180px; padding: 9px 14px; border: 1px solid #cfd8dc;
+      border-radius: 8px; font-size: 14px; }
+  .barre select { padding: 9px; border: 1px solid #cfd8dc; border-radius: 8px; background: #fff; }
+  .filtres { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 15px; }
+  .filtres button { border: 1px solid #0b6e4f; background: #fff; color: #0b6e4f;
+      padding: 6px 14px; border-radius: 20px; cursor: pointer; font-size: 13px; }
+  .filtres button.actif { background: #0b6e4f; color: #fff; }
+  .carte { background: #fff; border-radius: 10px; padding: 15px 18px; margin-bottom: 10px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.08); cursor: pointer; display: flex; gap: 14px; align-items: center; }
+  .carte:hover { outline: 2px solid #0b6e4f; }
+  .carte .col { flex: 1; }
+  .carte h3 { margin: 0 0 4px; font-size: 16px; }
+  .carte p { margin: 0; font-size: 13px; color: #5a6b78; }
+  .carte .date { font-size: 12px; color: #8195a5; margin-top: 6px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px;
+      font-size: 11px; color: #fff; margin-right: 5px; }
+  .CRITICAL { background: #c0392b; } .HIGH { background: #e67e22; }
+  .MEDIUM { background: #f1c40f; color: #333; } .LOW { background: #3498db; }
+  .NON_PRECISEE { background: #95a5a6; }
+  .communiquee { background: #ecf9f3; color: #0b6e4f; }
+  .nouvelle { background: #fdf3e7; color: #b9770e; }
+  .nb { font-size: 13px; color: #5a6b78; margin-bottom: 10px; }
+  pre { white-space: pre-wrap; font-family: inherit; background: #f6faf8;
+      padding: 14px; border-radius: 8px; line-height: 1.6; }
+  .detail { position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(15,35,25,.45); display: none; }
+  .detail .fenetre { background: #fff; max-width: 720px; margin: 40px auto;
+      border-radius: 12px; padding: 25px; max-height: 85vh; overflow-y: auto; }
+  .fermer { float: right; cursor: pointer; border: none; background: #eef2f4;
+      padding: 7px 13px; border-radius: 7px; margin-left: 6px; }
+  @media print {
+    header, .filtres, .fermer, .conteneur, .stats { display: none; }
+    .detail { position: static; background: #fff; display: block !important; }
+    .detail .fenetre { max-width: 100%; margin: 0; box-shadow: none; padding: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>PASA - Portail des Alertes de Sécurité Aruba / HPE Networking</h1>
+  <p>Vulnérabilités détectées et communications générées automatiquement</p>
+  <div class="stats">
+    <div class="stat"><b id="n-total">–</b><span>Alertes au total</span></div>
+    <div class="stat"><b id="n-critiques">–</b><span>Critiques</span></div>
+    <div class="stat"><b id="n-hautes">–</b><span>Élevées</span></div>
+    <div class="stat"><b id="n-communiquees">–</b><span>Communiquées</span></div>
+    <div class="stat"><b id="n-attente">–</b><span>En attente</span></div>
+  </div>
+</header>
+<div class="conteneur">
+  <div class="barre">
+    <input type="text" id="recherche" placeholder="Rechercher (CVE, produit, mot-clé...)">
+    <select id="tri">
+      <option value="date">Trier : plus récentes</option>
+      <option value="criticite">Trier : par criticité</option>
+    </select>
+    <button class="fermer" onclick="exporterCSV()">Export CSV</button>
+  </div>
+  <div class="filtres">
+    <button data-statut="toutes" class="actif">Toutes</button>
+    <button data-statut="communiquee">Communiquées</button>
+    <button data-statut="nouvelle">En attente de rédaction</button>
+    <button data-sev="CRITICAL">Critiques</button>
+    <button data-sev="HIGH">Élevées</button>
+  </div>
+  <div class="nb" id="nb"></div>
+  <div id="liste"><p>Chargement des alertes...</p></div>
+</div>
+
+<div class="detail" id="detail" onclick="if(event.target===this) fermerDetail()">
+  <div class="fenetre">
+    <button class="fermer" onclick="fermerDetail()">Fermer</button>
+    <button class="fermer" onclick="window.print()">Imprimer</button>
+    <button class="fermer" onclick="copier()">Copier</button>
+    <div id="contenu"></div>
+  </div>
+</div>
+
+<script>
+const API = "https://q97bba8xe3.execute-api.eu-north-1.amazonaws.com/alertes";
+let alertes = [];
+let filtreStatut = "toutes", filtreSev = null, recherche = "", tri = "date";
+let courante = null;
+
+function ordre(sev) {
+  if (sev === "CRITICAL") return 0;
+  if (sev === "HIGH") return 1;
+  if (sev === "MEDIUM") return 2;
+  if (sev === "LOW") return 3;
+  return 9;
+}
+
+function dateFr(iso) {
+  if (!iso) return "inconnue";
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+async function charger() {
+  try {
+    const r = await fetch(API);
+    alertes = await r.json();
+    majStats();
+    afficher();
+    if (location.hash.length > 1) ouvrir(location.hash.slice(1));
+  } catch (e) {
+    document.getElementById("liste").innerHTML =
+      "<p>Erreur de chargement : verifiez l'URL de l'API et la configuration CORS.</p>";
+  }
+}
+
+function majStats() {
+  const n = alertes;
+  document.getElementById("n-total").textContent = n.length;
+  document.getElementById("n-critiques").textContent =
+    n.filter(a => a.severity === "CRITICAL").length;
+  document.getElementById("n-hautes").textContent =
+    n.filter(a => a.severity === "HIGH").length;
+  document.getElementById("n-communiquees").textContent =
+    n.filter(a => a.statut === "communiquee").length;
+  document.getElementById("n-attente").textContent =
+    n.filter(a => a.statut === "nouvelle").length;
+}
+
+function afficher() {
+  const liste = document.getElementById("liste");
+  let vues = alertes.filter(a =>
+    (filtreStatut === "toutes" || a.statut === filtreStatut) &&
+    (!filtreSev || a.severity === filtreSev) &&
+    (!recherche || (a.cve_id + " " + (a.description || "") + " " + (a.resume_fr || ""))
+      .toLowerCase().includes(recherche))
+  );
+  if (tri === "date") {
+    vues.sort((a, b) => (b.publiee_le || "").localeCompare(a.publiee_le || ""));
+  } else {
+    vues.sort((a, b) => ordre(a.severity) - ordre(b.severity));
+  }
+  document.getElementById("nb").textContent =
+    vues.length + " alerte" + (vues.length > 1 ? "s" : "");
+  if (!vues.length) {
+    liste.innerHTML = "<p>Aucune alerte ne correspond a ces criteres.</p>";
+    return;
+  }
+  liste.innerHTML = vues.map(a => {
+    const t = a.description ? a.description.slice(0, 100) + "..." : "";
+    return `<div class="carte" onclick="ouvrir('${a.cve_id}')">
+      <div class="col">
+        <h3>${a.cve_id}</h3>
+        <p>${t}</p>
+        <div class="date">Publiee le ${dateFr(a.publiee_le)}</div>
+      </div>
+      <div>
+        <span class="badge ${a.severity}">${a.severity}</span><br>
+        <span class="badge ${a.statut}">${a.statut}</span>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function ouvrir(cveId) {
+  const a = alertes.find(x => x.cve_id === cveId);
+  if (!a) return;
+  courante = a;
+  location.hash = cveId;
+  document.getElementById("contenu").innerHTML = `
+    <h2>${a.cve_id}</h2>
+    <span class="badge ${a.severity}">${a.severity}</span>
+    <span class="badge ${a.statut}">${a.statut}</span>
+    <p><b>Publiee le :</b> ${dateFr(a.publiee_le)} · <b>Ajoutee a la veille le :</b> ${dateFr(a.ajoutee_le)}</p>
+    ${a.resume_fr
+      ? `<h3>Communication client</h3><pre>${a.resume_fr}</pre>`
+      : `<p><i>Communication en cours de redaction par le moteur IA...</i></p>`}
+    <h3>Description technique</h3>
+    <pre>${a.description || ""}</pre>`;
+  document.getElementById("detail").style.display = "block";
+}
+
+function fermerDetail() {
+  document.getElementById("detail").style.display = "none";
+  history.replaceState(null, "", location.pathname);
+  courante = null;
+}
+
+function copier() {
+  if (!courante || !courante.resume_fr) return;
+  const zone = document.createElement("textarea");
+  zone.value = courante.resume_fr;
+  zone.style.position = "fixed";
+  zone.style.opacity = "0";
+  document.body.appendChild(zone);
+  zone.select();
+  try {
+    document.execCommand("copy");
+    alert("Communication copiee dans le presse-papiers.");
+  } catch (e) {
+    alert("Copie impossible : selectionnez le texte manuellement.");
+  }
+  document.body.removeChild(zone);
+}
+
+function exporterCSV() {
+  const lignes = [["CVE", "Criticite", "Statut", "Publiee_le", "Resume_fr", "Description"]];
+  alertes.forEach(a => {
+    lignes.push([
+      a.cve_id, a.severity, a.statut, a.publiee_le,
+      (a.resume_fr || "").replace(/\n/g, " "),
+      (a.description || "").replace(/"/g, "'")
+    ]);
+  });
+  const contenu = lignes.map(l => l.map(v => '"' + v + '"').join(";")).join("\n");
+  const blob = new Blob(["\ufeff" + contenu], { type: "text/csv" });
+  const lien = document.createElement("a");
+  lien.href = URL.createObjectURL(blob);
+  lien.download = "alertes-aruba.csv";
+  lien.click();
+}
+
+document.getElementById("recherche").oninput = e => {
+  recherche = e.target.value.toLowerCase();
+  afficher();
+};
+document.getElementById("tri").onchange = e => {
+  tri = e.target.value;
+  afficher();
+};
+document.querySelectorAll(".filtres button").forEach(b => {
+  b.onclick = () => {
+    if (b.dataset.statut) {
+      filtreSev = null;
+      document.querySelectorAll(".filtres button").forEach(x => x.classList.remove("actif"));
+      filtreStatut = b.dataset.statut;
+    } else {
+      filtreStatut = "toutes";
+      filtreSev = (filtreSev === b.dataset.sev) ? null : b.dataset.sev;
+      document.querySelectorAll(".filtres button").forEach(x => x.classList.remove("actif"));
+      if (filtreSev) b.classList.add("actif");
+      else document.querySelector('[data-statut="toutes"]').classList.add("actif");
+    }
+    afficher();
+  };
+});
+
+charger();
+</script>
+</body>
+</html>

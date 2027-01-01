@@ -1,0 +1,30 @@
+import json
+import boto3
+
+TABLE = "alertes-aruba"
+
+def lambda_handler(event, context):
+    table = boto3.resource("dynamodb").Table(TABLE)
+
+    # /alertes      -> la liste complète
+    # /alertes/CVE-2026-XXXX -> le détail d'une alerte
+    chemin = event.get("rawPath", event.get("path", ""))
+
+    if chemin.rstrip("/").endswith("/alertes"):
+        reponse = table.scan()
+        items = sorted(
+            reponse.get("Items", []),
+            key=lambda a: a.get("ajoutee_le", ""),
+            reverse=True,
+        )
+        corps = items
+    else:
+        cve_id = chemin.rstrip("/").split("/")[-1]
+        item = table.get_item(Key={"cve_id": cve_id}).get("Item")
+        corps = item or {"erreur": "alerte inconnue : " + cve_id}
+
+    return {
+        "statusCode": 200,
+        "headers": {"content-type": "application/json"},
+        "body": json.dumps(corps, default=str),
+    }

@@ -1,0 +1,129 @@
+import json
+import os
+import urllib.request
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+
+import boto3
+
+TABLE = "alertes-aruba"
+MOTS_CLES_NVD = "HPE Networking"
+
+def extraire_cpes(cve):
+    """Extrait toutes les CPE concernées par la CVE (produits touchés)."""
+    cpes = []
+    for conf in cve.get("configurations", []):
+        for noeud in conf.get("nodes", []):
+            for m in noeud.get("cpeMatch", []):
+                cp = m.get("criteria", "")
+                if cp:
+                    cpes.append(cp)
+    return cpes
+
+def est_aruba(cve):
+    """Vrai si la CVE concerne un equipement Aruba.
+    Principe de precaution : si la NVD n'a pas encore categorise
+    les produits (configurations vides, frequent sur les CVE
+    recentes), on garde l'alerte et on le signale."""
+    cpes = extraire_cpes(cve)
+    if not cpes:
+        print("Produit non encore categorise par la NVD : on garde par precaution")
+        return True
+    for cp in cpes:
+        c = cp.lower()
+        # vendor 'aruba' (ancienne nomenclature Aruba Networks)
+        if ":aruba:" in c:
+            return True
+        # produits Aruba chez le vendeur hpe (ex: hpe:aruba_central)
+        if ":hpe:aruba" in c:
+            return True
+        # HPE Central = ex-Aruba Central (produit phare Aruba passe sous marque HPE)
+        if ":hpe:central" in c:
+            return True
+        # autres produits de la gamme HPE Networking (fabric_composer, aos-10...)
+        if ":hpe:" in c:
+            print("CPE HPE non-Aruba detecte, a arbitrer :", cp)
+    # Aucun produit Aruba identifie : toutes les CPE sont-elles chez d'autres editeurs ?
+    vendors = {cp.split(":")[3].lower() for cp in cpes if len(cp.split(":")) >= 5}
+    hors_perimetre = vendors - {"aruba", "hpe"}
+    if hors_perimetre:
+        return False   # produits clairement hors gamme : rejet
+    # Uniquement des produits HPE sans mention Aruba : on garde par precaution
+    print("CVE 100% HPE sans mention Aruba : on garde par precaution")
+    return True
+    
+
+def lambda_handler(event, context):
+    # Fenêtre de veille : les 15 derniers jours (marge de sécurité)
+    fin = datetime.now(timezone.utc)
+    debut = fin - timedelta(days=15)
+    debut_iso = debut.strftime("%Y-%m-%dT%H:%M:%S") + ".000"
+    fin_iso = fin.strftime("%Y-%m-%dT%H:%M:%S") + ".000"
+
+    url = (
+        "https://services.nvd.nist.gov/rest/json/cves/2.0?"
+        + urllib.parse.urlencode({
+            "keywordSearch": MOTS_CLES_NVD,
+            "pubStartDate": debut_iso,
+            "pubEndDate": fin_iso,
+        })
+    )
+    print("URL NVD :", url)
+
+    req = urllib.request.Request(url, headers={"User-Agent": "veille-aruba/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.load(resp)
+
+    total = data.get("totalResults", 0)
+    print("CVE trouvées dans la fenêtre :", total)
+
+    table = boto3.resource("dynamodb").Table(TABLE)
+    nouvelles = 0
+    rejetees = 0
+
+    for vuln in data.get("vulnerabilities", []):
+        cve = vuln["cve"]
+        cve_id = cve["id"]
+
+        # Filtre produit : uniquement les équipements Aruba
+        if not est_aruba(cve):
+            rejetees += 1
+            cpes_debug = extraire_cpes(cve)
+            print("REJET (hors périmètre Aruba) :", cve_id, "| CPE :", cpes_debug[:3])
+            continue
+
+        # Déjà connue ? On passe
+        existante = table.get_item(Key={"cve_id": cve_id}).get("Item")
+        if existante:
+            continue
+
+        # Description en anglais
+        desc = ""
+        for d in cve.get("descriptions", []):
+            if d["lang"] == "en":
+                desc = d["value"]
+                break
+
+        # Criticité CVSS si disponible
+        severity = "NON_PRECISEE"
+        for m in cve.get("metrics", {}).get("cvssMetricV31", []):
+            severity = m["cvssData"].get("baseSeverity", severity)
+
+        table.put_item(Item={
+            "cve_id": cve_id,
+            "publiee_le": cve.get("published", ""),
+            "severity": severity,
+            "description": desc,
+            "statut": "nouvelle",
+            "resume_fr": "",
+            "ajoutee_le": datetime.now(timezone.utc).isoformat(),
+        })
+        nouvelles += 1
+        print("Nouvelle CVE Aruba enregistrée :", cve_id)
+
+    return {
+        "statusCode": 200,
+        "total_fenetre": total,
+        "nouvelles_enregistrees": nouvelles,
+        "rejetees_hors_perimetre": rejetees,
+    }
